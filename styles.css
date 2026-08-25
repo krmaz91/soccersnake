@@ -63,6 +63,12 @@ h1 {
   font-size: 14px;
 }
 
+.hud {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+}
+
 .score {
   text-align: right;
 }
@@ -78,6 +84,10 @@ h1 {
 .score .value {
   font-size: 32px;
   font-weight: 700;
+}
+
+.value-league {
+  font-size: 16px;
 }
 
 .board-wrap {
@@ -161,6 +171,9 @@ canvas {
   border-radius: 14px;
   max-width: 280px;
 }
+#overlayText {
+  white-space: pre-line;
+}
 
 .controls {
   margin-top: 18px;
@@ -200,9 +213,18 @@ canvas {
   cursor: pointer;
   transition: transform 0.1s ease, box-shadow 0.1s ease;
   box-shadow: 0 6px 14px rgba(38, 30, 18, 0.08);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .btn:active {
+  transform: translateY(1px);
+  box-shadow: 0 2px 6px rgba(38, 30, 18, 0.08);
+}
+
+.btn:focus-visible {
+  outline: 3px solid #f7c948;
+  outline-offset: 2px;
   transform: translateY(1px);
   box-shadow: 0 2px 6px rgba(38, 30, 18, 0.08);
 }
@@ -224,8 +246,9 @@ canvas {
     align-items: flex-start;
   }
 
-  .score {
-    align-self: flex-end;
+  .hud {
+    width: 100%;
+    justify-content: space-between;
   }
 
   .controls {
@@ -237,4 +260,12 @@ canvas {
     width: 100%;
     justify-content: space-between;
   }
+}
+
+.signature {
+  margin-top: 14px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  letter-spacing: 0.4px;
 }
