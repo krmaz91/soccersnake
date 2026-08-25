@@ -272,47 +272,82 @@ function setupUI() {
 
   let audioCtx = null;
   const ensureAudioCtx = () => {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return null;
-    if (!audioCtx) audioCtx = new Ctx();
-    if (audioCtx.state === "suspended") audioCtx.resume();
-    return audioCtx;
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+      return audioCtx;
+    } catch {
+      // Construction or resume can throw on locked-down audio setups;
+      // callers treat null as "sound unavailable", never as fatal.
+      return null;
+    }
   };
 
   const blip = (freq, duration, type, slideTo, peak = 0.07) => {
     if (muted) return;
-    const ac = ensureAudioCtx();
-    if (!ac) return;
-    const osc = ac.createOscillator();
-    const gain = ac.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, ac.currentTime);
-    if (slideTo) {
-      osc.frequency.exponentialRampToValueAtTime(slideTo, ac.currentTime + duration);
+    try {
+      const ac = ensureAudioCtx();
+      if (!ac) return;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, ac.currentTime);
+      if (slideTo) {
+        osc.frequency.exponentialRampToValueAtTime(slideTo, ac.currentTime + duration);
+      }
+      gain.gain.setValueAtTime(peak, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start();
+      osc.stop(ac.currentTime + duration);
+    } catch {
+      /* Audio can fail (blocked autoplay, missing device) — never let it kill the game loop */
     }
-    gain.gain.setValueAtTime(peak, ac.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + duration);
-    osc.connect(gain);
-    gain.connect(ac.destination);
-    osc.start();
-    osc.stop(ac.currentTime + duration);
   };
 
   const sfxEat = (golden) =>
     golden ? blip(880, 0.16, "square", 1420) : blip(520, 0.11, "square", 780);
   const sfxDeath = () => blip(320, 0.5, "sawtooth", 55, 0.1);
   const sfxWrap = () => blip(190, 0.09, "triangle", 360, 0.045);
+  let celebrateTimers = [];
   const sfxCelebrate = () => {
     blip(523, 0.14, "square");
-    window.setTimeout(() => blip(659, 0.14, "square"), 130);
-    window.setTimeout(() => blip(784, 0.28, "square"), 260);
+    celebrateTimers.push(window.setTimeout(() => blip(659, 0.14, "square"), 130));
+    celebrateTimers.push(window.setTimeout(() => blip(784, 0.28, "square"), 260));
   };
+
+  let musicBlocked = false;
 
   const applyMuteButton = () => {
     if (!soundBtn) return;
-    soundBtn.textContent = muted ? "Sound: Off" : "Sound: On";
-    soundBtn.setAttribute("aria-pressed", muted ? "false" : "true");
+    soundBtn.textContent = musicBlocked
+      ? "Sound: Blocked"
+      : muted
+        ? "Sound: Off"
+        : "Sound: On";
+    soundBtn.setAttribute("aria-pressed", muted || musicBlocked ? "false" : "true");
     music.muted = muted;
+  };
+
+  // Autoplay policies reject play() until a user gesture happens. Surface the
+  // rejection on #soundBtn instead of swallowing it, and retry on every start.
+  const playMusic = () => {
+    if (muted) return;
+    music
+      .play()
+      .then(() => {
+        if (musicBlocked) {
+          musicBlocked = false;
+          applyMuteButton();
+        }
+      })
+      .catch(() => {
+        musicBlocked = true;
+        applyMuteButton();
+      });
   };
 
   const DEATH_QUIPS = [
@@ -414,6 +449,20 @@ function setupUI() {
     overlay.classList.toggle("show", show);
     if (title) overlayTitle.textContent = title;
     if (text) overlayText.textContent = text;
+    // A class-only hide leaves Start/Restart tabbable: Enter on the invisible
+    // Restart button would wipe a live run. Pull them out of the tab order
+    // while hidden and restore (plus focus the intended button) when shown.
+    [startBtn, restartBtn].forEach((btn) => {
+      if (!btn) return;
+      if (show) {
+        btn.removeAttribute("tabindex");
+        btn.removeAttribute("aria-hidden");
+      } else {
+        btn.setAttribute("tabindex", "-1");
+        btn.setAttribute("aria-hidden", "true");
+        if (document.activeElement === btn) btn.blur();
+      }
+    });
     if (show && focusTarget) {
       window.requestAnimationFrame(() => focusTarget.focus({ preventScroll: true }));
     }
@@ -471,6 +520,8 @@ function setupUI() {
     wrapPulse = 0;
     flashPulse = 0;
     shakePulse = 0;
+    celebrateTimers.forEach((timerId) => window.clearTimeout(timerId));
+    celebrateTimers = [];
   };
 
   const beginRun = () => {
@@ -489,7 +540,7 @@ function setupUI() {
     clearRunEffects();
     running = true;
     setOverlay(false);
-    music.play().catch(() => {});
+    playMusic();
   };
 
   const pause = () => {
@@ -506,7 +557,7 @@ function setupUI() {
       beginRun();
       running = true;
       setOverlay(false);
-      music.play().catch(() => {});
+      playMusic();
     }
   };
 
@@ -517,13 +568,25 @@ function setupUI() {
     clearRunEffects();
     running = true;
     setOverlay(false);
-    music.play().catch(() => {});
+    playMusic();
   };
 
   const toggleMute = () => {
+    if (musicBlocked && !muted) {
+      // Sound was wanted but the browser blocked it — this click is a retry.
+      ensureAudioCtx();
+      playMusic();
+      return;
+    }
     muted = !muted;
     storageSet(MUTE_KEY, muted ? "1" : "0");
+    musicBlocked = false;
     applyMuteButton();
+    if (!muted) {
+      // Unmuting is the second chance to unlock audio: retry playback.
+      ensureAudioCtx();
+      playMusic();
+    }
   };
 
   const handleGameOver = () => {
@@ -593,13 +656,22 @@ function setupUI() {
       const fsize = cell - 4;
       if (food.golden) {
         const glow = 0.45 + 0.2 * Math.sin(performance.now() / 150);
-        const cx = fx + fsize / 2;
-        const cy = fy + fsize / 2;
-        const gradient = ctx.createRadialGradient(cx, cy, 2, cx, cy, cell * 0.95);
-        gradient.addColorStop(0, `rgba(247,201,72,${glow.toFixed(3)})`);
-        gradient.addColorStop(1, "rgba(247,201,72,0)");
-        ctx.fillStyle = gradient;
-        ctx.fillRect(fx - cell * 0.5, fy - cell * 0.5, cell * 2, cell * 2);
+        // The glow rect overhangs half a cell past the food cell; on an edge
+        // row/column it must reappear across the wrap seam, not clip flat.
+        const glowOffsets = [[0, 0]];
+        if (food.x === 0) glowOffsets.push([LOGICAL_SIZE, 0]);
+        if (food.x === game.state.gridSize - 1) glowOffsets.push([-LOGICAL_SIZE, 0]);
+        if (food.y === 0) glowOffsets.push([0, LOGICAL_SIZE]);
+        if (food.y === game.state.gridSize - 1) glowOffsets.push([0, -LOGICAL_SIZE]);
+        for (const [ox, oy] of glowOffsets) {
+          const cx = fx + fsize / 2 + ox;
+          const cy = fy + fsize / 2 + oy;
+          const gradient = ctx.createRadialGradient(cx, cy, 2, cx, cy, cell * 0.95);
+          gradient.addColorStop(0, `rgba(247,201,72,${glow.toFixed(3)})`);
+          gradient.addColorStop(1, "rgba(247,201,72,0)");
+          ctx.fillStyle = gradient;
+          ctx.fillRect(fx - cell * 0.5 + ox, fy - cell * 0.5 + oy, cell * 2, cell * 2);
+        }
       }
       if (foodReady) {
         ctx.drawImage(foodImage, fx, fy, fsize, fsize);
@@ -625,17 +697,37 @@ function setupUI() {
       const radius = headSize / 2;
       const centerX = hx + segSize / 2;
       const centerY = hy + segSize / 2;
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
-      ctx.clip();
-      ctx.drawImage(headImage, centerX - radius, centerY - radius, headSize, headSize);
-      ctx.restore();
-      ctx.strokeStyle = "rgba(0, 0, 0, 0.12)";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
-      ctx.stroke();
+      const paintHeadAt = (cx, cy) => {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(headImage, cx - radius, cy - radius, headSize, headSize);
+        ctx.restore();
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.12)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.stroke();
+      };
+      paintHeadAt(centerX, centerY);
+      // The 1.25x head pokes past its cell; where that sliver crosses a board
+      // edge, draw the wrapped twin on the opposite side instead of clipping.
+      const offX =
+        centerX < radius
+          ? LOGICAL_SIZE
+          : centerX > LOGICAL_SIZE - radius
+            ? -LOGICAL_SIZE
+            : 0;
+      const offY =
+        centerY < radius
+          ? LOGICAL_SIZE
+          : centerY > LOGICAL_SIZE - radius
+            ? -LOGICAL_SIZE
+            : 0;
+      if (offX) paintHeadAt(centerX + offX, centerY);
+      if (offY) paintHeadAt(centerX, centerY + offY);
+      if (offX && offY) paintHeadAt(centerX + offX, centerY + offY);
     } else {
       ctx.fillStyle = COLORS.snakeHead;
       ctx.fillRect(head.x * cell + 1, head.y * cell + 1, cell - 2, cell - 2);
@@ -680,69 +772,80 @@ function setupUI() {
   };
 
   const tick = (time) => {
-    if (!lastTime) lastTime = time;
-    // Clamp huge frames (tab hide/refocus) so the snake never teleports.
-    const delta = Math.min(time - lastTime, 250);
-    lastTime = time;
-    accumulator += delta;
-    const dt = delta / 1000;
+    // The next frame is scheduled in a finally block so a thrown audio or
+    // render error can never permanently freeze the game loop.
+    try {
+      if (!lastTime) lastTime = time;
+      // Clamp huge frames (tab hide/refocus) so the snake never teleports.
+      const delta = Math.min(time - lastTime, 250);
+      lastTime = time;
+      accumulator += delta;
+      const dt = delta / 1000;
 
-    while (accumulator >= tickForScore(game.state.score)) {
-      if (running && game.state.alive && !game.state.won) {
-        game.step();
+      while (accumulator >= tickForScore(game.state.score)) {
+        // Capture the interval BEFORE stepping: eating raises the score and
+        // shrinks the following interval, but this tick must pay the old one
+        // or every golden eat would smuggle in an extra step.
+        const interval = tickForScore(game.state.score);
+        if (running && game.state.alive && !game.state.won) {
+          game.step();
 
-        if (game.state.wrapped) {
-          game.state.wrapped = false;
-          wrapPulse = 1;
-          sfxWrap();
-        }
-        if (game.state.lastEat) {
-          const eat = game.state.lastEat;
-          game.state.lastEat = null;
-          popAt(eat.x, eat.y, eat.golden ? COLORS.gold : "rgba(255,255,255,0.9)");
-          floatText(eat.golden ? "+5" : "+1", eat.x, eat.y, eat.golden ? COLORS.gold : "#ffffff");
-          sfxEat(eat.golden);
-        }
+          if (game.state.wrapped) {
+            game.state.wrapped = false;
+            wrapPulse = 1;
+            sfxWrap();
+          }
+          if (game.state.lastEat) {
+            const eat = game.state.lastEat;
+            game.state.lastEat = null;
+            popAt(eat.x, eat.y, eat.golden ? COLORS.gold : "rgba(255,255,255,0.9)");
+            floatText(eat.golden ? "+5" : "+1", eat.x, eat.y, eat.golden ? COLORS.gold : "#ffffff");
+            sfxEat(eat.golden);
+          }
 
-        updateHUD();
+          updateHUD();
 
-        if (game.state.score > best) {
-          best = game.state.score;
-          storageSet(BEST_KEY, String(best));
-          if (runStartBest > 0 && !celebratedBest) {
-            celebratedBest = true;
-            floatText("NEW BEST!", game.state.gridSize / 2 - 1, 1, COLORS.gold);
-            confettiBurst(60);
-            sfxCelebrate();
+          if (game.state.score > best) {
+            best = game.state.score;
+            storageSet(BEST_KEY, String(best));
+            // Celebrate once per run whenever the run beats its starting
+            // best — including a fresh player's first-ever points (0 -> N).
+            if (!celebratedBest) {
+              celebratedBest = true;
+              floatText("NEW BEST!", game.state.gridSize / 2 - 1, 1, COLORS.gold);
+              confettiBurst(60);
+              sfxCelebrate();
+            }
+          }
+
+          if (!game.state.alive) {
+            handleGameOver();
+          } else if (game.state.won) {
+            handleWin();
           }
         }
+        accumulator -= interval;
+      }
 
-        if (!game.state.alive) {
-          handleGameOver();
-        } else if (game.state.won) {
-          handleWin();
+      for (let i = effects.length - 1; i >= 0; i -= 1) {
+        const fx = effects[i];
+        fx.age += dt;
+        if (fx.kind === "confetti") {
+          fx.x += fx.vx * dt;
+          fx.y += fx.vy * dt;
+          fx.rot += fx.vr * dt;
+          if (fx.y > LOGICAL_SIZE + 20) fx.age = fx.ttl;
         }
+        if (fx.age >= fx.ttl) effects.splice(i, 1);
       }
-      accumulator -= tickForScore(game.state.score);
-    }
+      wrapPulse = Math.max(0, wrapPulse - dt * 3.2);
+      flashPulse = Math.max(0, flashPulse - dt * 2.4);
+      shakePulse = Math.max(0, shakePulse - dt * 1.8);
 
-    for (let i = effects.length - 1; i >= 0; i -= 1) {
-      const fx = effects[i];
-      fx.age += dt;
-      if (fx.kind === "confetti") {
-        fx.x += fx.vx * dt;
-        fx.y += fx.vy * dt;
-        fx.rot += fx.vr * dt;
-        if (fx.y > LOGICAL_SIZE + 20) fx.age = fx.ttl;
-      }
-      if (fx.age >= fx.ttl) effects.splice(i, 1);
+      draw();
+    } finally {
+      requestAnimationFrame(tick);
     }
-    wrapPulse = Math.max(0, wrapPulse - dt * 3.2);
-    flashPulse = Math.max(0, flashPulse - dt * 2.4);
-    shakePulse = Math.max(0, shakePulse - dt * 1.8);
-
-    draw();
-    requestAnimationFrame(tick);
   };
 
   const KEY_DIRS = {
@@ -783,6 +886,13 @@ function setupUI() {
   resumeBtn.addEventListener("click", resume);
   if (soundBtn) soundBtn.addEventListener("click", toggleMute);
   window.addEventListener("resize", resizeCanvas);
+  // Tab hidden: browsers pause rAF, so on refocus `time - lastTime` would
+  // dump a huge clamped delta (up to 250ms of catch-up steps) at once.
+  // Reset the clock instead — the next frame starts from a zero delta. The
+  // 250ms clamp stays as a belt-and-braces guard for other stall sources.
+  document.addEventListener("visibilitychange", () => {
+    lastTime = 0;
+  });
   dirButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
       ensureAudioCtx();
@@ -793,7 +903,12 @@ function setupUI() {
 
   applyMuteButton();
   resizeCanvas();
-  setOverlay(true, "Press Start", "Use arrow keys or WASD to move. Edges wrap around.", startBtn);
+  setOverlay(
+    true,
+    "Press Start",
+    "Happy birthday, Mokio — love [you]\nUse arrow keys or WASD to move. Edges wrap around.",
+    startBtn
+  );
   updateHUD();
   requestAnimationFrame(tick);
 }

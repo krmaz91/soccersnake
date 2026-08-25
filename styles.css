@@ -171,6 +171,9 @@ canvas {
   border-radius: 14px;
   max-width: 280px;
 }
+#overlayText {
+  white-space: pre-line;
+}
 
 .controls {
   margin-top: 18px;
@@ -257,4 +260,12 @@ canvas {
     width: 100%;
     justify-content: space-between;
   }
+}
+
+.signature {
+  margin-top: 14px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  letter-spacing: 0.4px;
 }
