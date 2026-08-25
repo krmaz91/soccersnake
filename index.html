@@ -3,7 +3,18 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Classic Snake</title>
+    <title>Mokio Soccer Snake</title>
+    <meta
+      name="description"
+      content="Help Mokio collect the balls — a football-flavored take on classic Snake. Edges wrap around; stay clear of your own run."
+    />
+    <meta property="og:title" content="Mokio Soccer Snake" />
+    <meta
+      property="og:description"
+      content="Help Mokio collect the balls — a football-flavored take on classic Snake."
+    />
+    <meta property="og:image" content="img/mokio.webp" />
+    <link rel="icon" type="image/webp" href="img/mokio.webp" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
@@ -12,11 +23,21 @@
         <header class="header">
           <div>
             <h1>Help Mokio collect the balls</h1>
-            <p class="subtle">Dribble through the pitch, gather every touch, and stay clear of your own run.</p>
+            <p class="subtle">Dribble through the pitch, gather every touch, and stay clear of your own run — the edges wrap around.</p>
           </div>
-          <div class="score">
-            <span class="label">Score</span>
-            <span id="scoreValue" class="value">0</span>
+          <div class="hud">
+            <div class="score">
+              <span class="label">Score</span>
+              <span id="scoreValue" class="value">0</span>
+            </div>
+            <div class="score">
+              <span class="label">Best</span>
+              <span id="bestValue" class="value">0</span>
+            </div>
+            <div class="score">
+              <span class="label">League</span>
+              <span id="leagueValue" class="value value-league">Sunday League</span>
+            </div>
           </div>
         </header>
 
@@ -25,7 +46,7 @@
           <div id="overlay" class="overlay" role="status" aria-live="polite">
             <div class="overlay-card">
               <h2 id="overlayTitle">Press Start</h2>
-              <p id="overlayText">Use arrow keys or WASD to move.</p>
+              <p id="overlayText">Use arrow keys or WASD to move. Edges wrap around.</p>
               <button id="startBtn" class="btn">Start</button>
               <button id="restartBtn" class="btn btn-ghost">Restart</button>
             </div>
@@ -42,6 +63,7 @@
             </div>
           </div>
           <div class="actions">
+            <button id="soundBtn" class="btn btn-ghost" aria-label="Toggle sound" aria-pressed="false">Sound: On</button>
             <button id="pauseBtn" class="btn btn-ghost">Pause</button>
             <button id="resumeBtn" class="btn">Resume</button>
           </div>

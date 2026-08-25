@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>soccersnake rule tests</title>
+    <style>
+      body {
+        font-family: "SF Mono", Menlo, monospace;
+        background: #101a12;
+        color: #d7e6d0;
+        padding: 24px;
+      }
+      h1 {
+        font-size: 18px;
+      }
+      .pass {
+        color: #7bd389;
+      }
+      .fail {
+        color: #ff8b7b;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>soccersnake rule tests (rng seam)</h1>
+    <ol id="results"></ol>
+    <p id="summary"></p>
+    <script src="game.js"></script>
+    <script>
+      (function () {
+        const list = document.getElementById("results");
+        const summary = document.getElementById("summary");
+        let passed = 0;
+        let failed = 0;
+
+        const assert = (name, condition, detail) => {
+          const li = document.createElement("li");
+          li.className = condition ? "pass" : "fail";
+          li.textContent =
+            (condition ? "PASS — " : "FAIL — ") + name + (detail ? " (" + detail + ")" : "");
+          list.appendChild(li);
+          if (condition) passed += 1;
+          else failed += 1;
+        };
+
+        // Deterministic rng: placeFood always picks the first open cell.
+        const zeroRng = () => 0;
+
+        // T1 — tail chase: circling a 2x2 block must survive (vacating tail
+        // cell counts as free when the head is not eating).
+        {
+          const g = createGame({ gridSize: 20, rng: zeroRng });
+          g.state.snake = [
+            { x: 11, y: 10 },
+            { x: 10, y: 10 },
+            { x: 10, y: 11 },
+            { x: 11, y: 11 },
+          ];
+          g.state.direction = "right";
+          const turns = ["down", "left", "up", "right"];
+          let died = false;
+          for (let i = 0; i < 12 && !died; i += 1) {
+            g.setDirection(turns[i % 4]);
+            g.step();
+            if (!g.state.alive) died = true;
+          }
+          assert("T1 tail chase survives", !died && g.state.alive, "alive=" + g.state.alive);
+        }
+
+        // T2 — direction queue semantics.
+        {
+          const g = createGame({ gridSize: 20, rng: zeroRng });
+          g.setDirection("up");
+          g.setDirection("left");
+          g.step();
+          const afterOne = g.state.direction;
+          g.step();
+          const afterTwo = g.state.direction;
+          assert(
+            "T2a two-turn combo executes in order",
+            afterOne === "up" && afterTwo === "left",
+            afterOne + " -> " + afterTwo
+          );
+
+          const g2 = createGame({ gridSize: 20, rng: zeroRng });
+          g2.setDirection("left"); // rejected: opposite of current heading
+          g2.setDirection("up");
+          g2.setDirection("down"); // rejected: opposite of QUEUED heading
+          g2.step();
+          assert(
+            "T2b reverse rejected against queued direction",
+            g2.state.direction === "up",
+            g2.state.direction
+          );
+          g2.setDirection("left"); // perpendicular to executed heading: accepted
+          g2.step();
+          assert(
+            "T2c queue drains one entry per step",
+            g2.state.direction === "left",
+            g2.state.direction
+          );
+        }
+
+        // T3 — wrap on all four edges keeps the snake alive and consistent.
+        {
+          const cases = [
+            { name: "east", snake: [{ x: 19, y: 5 }, { x: 18, y: 5 }], dir: "right", expect: { x: 0, y: 5 } },
+            { name: "west", snake: [{ x: 0, y: 5 }, { x: 1, y: 5 }], dir: "left", expect: { x: 19, y: 5 } },
+            { name: "north", snake: [{ x: 5, y: 0 }, { x: 5, y: 1 }], dir: "up", expect: { x: 5, y: 19 } },
+            { name: "south", snake: [{ x: 5, y: 19 }, { x: 5, y: 18 }], dir: "down", expect: { x: 5, y: 0 } },
+          ];
+          cases.forEach((c) => {
+            const g = createGame({ gridSize: 20, rng: zeroRng });
+            g.state.snake = c.snake.map((p) => ({ ...p }));
+            g.state.direction = c.dir;
+            g.step();
+            const head = g.state.snake[0];
+            assert(
+              "T3 wrap " + c.name,
+              g.state.alive && head.x === c.expect.x && head.y === c.expect.y,
+              JSON.stringify(head)
+            );
+          });
+        }
+
+        // T4 — eat/grow/respawn invariant.
+        {
+          const g = createGame({ gridSize: 20, rng: zeroRng });
+          const lenBefore = g.state.snake.length;
+          g.state.foods = [{ x: 11, y: 10, golden: false }];
+          g.step(); // heading right from (10,10)
+          assert("T4 eat increments score", g.state.score === 1, String(g.state.score));
+          assert("T4 grows by one", g.state.snake.length === lenBefore + 1, String(g.state.snake.length));
+          assert("T4 foods topped back up", g.state.foods.length === CONFIG.foodCount, String(g.state.foods.length));
+          assert(
+            "T4 lastEat recorded for UI juice",
+            !!g.state.lastEat && g.state.lastEat.x === 11 && g.state.lastEat.y === 10,
+            JSON.stringify(g.state.lastEat)
+          );
+        }
+
+        // T5 — full-board win state (starvation branch is now a defined end).
+        {
+          const g = createGame({ gridSize: 2, rng: zeroRng });
+          assert(
+            "T5a tiny board fills every free cell",
+            g.state.foods.length === 2 && !g.state.won,
+            "foods=" + g.state.foods.length
+          );
+          g.setDirection("down");
+          g.step(); // wraps to (1,0) and eats food #1; no open cell remains for respawn
+          assert(
+            "T5b one ball left, not a win yet",
+            g.state.score === 1 && g.state.foods.length === 1 && !g.state.won,
+            "score=" + g.state.score + " foods=" + g.state.foods.length
+          );
+          g.setDirection("left");
+          g.step(); // eats the final ball; board is completely full
+          assert(
+            "T5c full board declares win",
+            g.state.won === true && g.state.foods.length === 0 && g.state.alive === true,
+            "won=" + g.state.won
+          );
+          g.step();
+          assert("T5d steps are no-ops after win", g.state.score === 2, String(g.state.score));
+        }
+
+        // T6 — golden ball cadence (every 5th spawn) and +5 scoring.
+        {
+          const g = createGame({ gridSize: 8, rng: zeroRng });
+          assert(
+            "T6a initial spawns are plain",
+            g.state.spawns === 3 && g.state.foods.every((f) => !f.golden),
+            "spawns=" + g.state.spawns
+          );
+          const doFeed = () => {
+            const head = g.state.snake[0];
+            const target = { x: (head.x + 1) % g.state.gridSize, y: head.y };
+            const plain = g.state.foods.find((f) => !f.golden);
+            plain.x = target.x;
+            plain.y = target.y;
+            g.step();
+          };
+          doFeed(); // spawn #4 tops up
+          doFeed(); // spawn #5 tops up — must be golden
+          assert(
+            "T6b fifth spawn is golden",
+            g.state.spawns === 5 && g.state.foods.filter((f) => f.golden).length === 1,
+            "spawns=" + g.state.spawns
+          );
+          const goldenBall = g.state.foods.find((f) => f.golden);
+          const head = g.state.snake[0];
+          goldenBall.x = (head.x + 1) % g.state.gridSize;
+          goldenBall.y = head.y;
+          g.state.foods = [goldenBall];
+          const scoreBefore = g.state.score;
+          g.step();
+          assert(
+            "T6c golden ball scores five",
+            g.state.score === scoreBefore + 5 && !!g.state.lastEat && g.state.lastEat.golden === true,
+            "score=" + g.state.score
+          );
+        }
+
+        // T7 — reset fidelity.
+        {
+          const g = createGame({ gridSize: 20, rng: zeroRng });
+          g.state.score = 7;
+          g.state.alive = false;
+          g.state.snake = [
+            { x: 0, y: 0 },
+            { x: 1, y: 0 },
+            { x: 2, y: 0 },
+          ];
+          g.setDirection("up");
+          g.reset();
+          const s = g.state;
+          const okSnake =
+            s.snake.length === 2 &&
+            s.snake[0].x === 10 &&
+            s.snake[0].y === 10 &&
+            s.snake[1].x === 9 &&
+            s.snake[1].y === 10;
+          assert(
+            "T7a reset restores initial state",
+            okSnake &&
+              s.direction === "right" &&
+              s.score === 0 &&
+              s.alive === true &&
+              s.foods.length === CONFIG.foodCount &&
+              s.won === false,
+            JSON.stringify({ dir: s.direction, score: s.score, foods: s.foods.length })
+          );
+          g.step(); // queued turn must be gone: moves right from start
+          assert(
+            "T7b direction queue cleared on reset",
+            g.state.snake[0].x === 11 && g.state.snake[0].y === 10,
+            JSON.stringify(g.state.snake[0])
+          );
+        }
+
+        summary.textContent = passed + " passed, " + failed + " failed";
+        document.title = failed === 0 ? "TESTS PASSED" : "TESTS FAILED";
+      })();
+    </script>
+  </body>
+</html>
